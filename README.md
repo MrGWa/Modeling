@@ -6,7 +6,7 @@ A computational framework for detecting **narrative divergence** between Georgia
 
 ## What It Does
 
-Given two PDFs (one Georgian, one English) on the same news topic, the pipeline produces:
+Given a Georgian and an English article from the scraped data, the pipeline produces:
 
 | Output | Description |
 |---|---|
@@ -21,23 +21,22 @@ Given two PDFs (one Georgian, one English) on the same news topic, the pipeline 
 ## Architecture
 
 ```
-Local machine (Windows)          Google Colab (free GPU)
-─────────────────────────        ────────────────────────
-PDF (Georgian) ──┐               results_local.json
-                 ├─ OCR          + kona2-small-3.8B
-PDF (English)  ──┘               = tone analysis
+data/ (scraped JSON files)
         │
-        ▼
-multilingual-e5-large
-(sentence embeddings)
-        │
-        ▼
-divergence score
-+ entropy
-+ lexical density
-        │
-        ▼
-results_local.json ──────────► final_results.json
+        ├── Georgian article (full_text)
+        └── English article  (full_text)
+                │
+                ▼
+        multilingual-e5-large
+        (sentence embeddings)
+                │
+                ▼
+        divergence score
+        + entropy
+        + lexical density
+                │
+                ▼
+        results_local.json ──────────► Google Colab (kona2-small-3.8B) ──► final_results.json
 ```
 
 - **Local step** uses `multilingual-e5-large` for cross-lingual embeddings (~1.1 GB, runs on CPU)
@@ -50,77 +49,47 @@ results_local.json ──────────► final_results.json
 ### System
 - Windows 10/11 (64-bit)
 - Python 3.11 or 3.12
-- [Tesseract OCR v5](https://github.com/UB-Mannheim/tesseract/wiki) with **Georgian (`kat`)** language pack
 - Google account (for Colab)
 
 ### Python packages
 ```
-pymupdf
 sentence-transformers
 scipy
 numpy
-pytesseract
-pillow
 ```
 
----
-
-## Setup
-
-### 1. Clone the repo
-
-### 2. Create and activate virtual environment
-
-```powershell
-python -m venv .venv
-.venv\Scripts\activate
+Install:
+```bash
+pip install sentence-transformers scipy numpy
 ```
-
-### 3. Install dependencies
-
-```powershell
-pip install pymupdf sentence-transformers scipy numpy pytesseract pillow
-```
-
-### 4. Install Tesseract OCR
-
-Download and run the installer from:
-`https://github.com/UB-Mannheim/tesseract/wiki`
-
-During installation, under **Additional language data**, check **Georgian**.
-
-Verify the installation:
-
-```powershell
-& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
-```
-
-You should see `kat` in the list. If it is missing, manually download `kat.traineddata` from:
-
-`https://github.com/tesseract-ocr/tessdata/raw/main/kat.traineddata`
-
-And place it in `C:\Program Files\Tesseract-OCR\tessdata\`
 
 ---
 
 ## Usage
 
-### Step 1 — Local analysis
+### Step 1 — Configure sources
 
-Place your two PDF files in the project root and name them:
-- `GEO.pdf` — Georgian article
-- `English.pdf` — English article
+Open `local_analysis.py` and set the sources and article index at the top:
 
-> PDFs can be scanned or text-based — OCR handles both automatically.
+```python
+# Georgian sources: netgazeti, batumelebi, publika_ge, on_ge, radio_tavisupleba
+# English  sources: civil_ge, oc_media, georgia_today, factcheck_ge, jamnews
+GEO_SOURCE = "netgazeti"
+ENG_SOURCE = "civil_ge"
 
-Run the local analysis:
+# Article index (0 = most recent)
+GEO_ARTICLE_INDEX = 0
+ENG_ARTICLE_INDEX = 0
+```
 
-```powershell
-.venv\Scripts\activate
+### Step 2 — Run local analysis
+
+```bash
+cd Modeling
 python local_analysis.py
 ```
 
-This produces `results_local.json` with the divergence score, entropy, and lexical density. It also embeds article text for the Colab step. Runtime: ~2–5 minutes depending on PDF size.
+First run downloads `multilingual-e5-large` (~1.1 GB). Runtime: ~2–5 minutes.
 
 **Example output:**
 ```json
@@ -128,6 +97,10 @@ This produces `results_local.json` with the divergence score, entropy, and lexic
   "divergence_score": 5.9,
   "cosine_similarity": 0.9411,
   "interpretation": "0 = identical content, 100 = completely different",
+  "articles": {
+    "georgian": {"source": "netgazeti", "title": "...", "url": "...", "date": "..."},
+    "english":  {"source": "civil_ge",  "title": "...", "url": "...", "date": "..."}
+  },
   "entropy": {
     "georgian": 8.232,
     "english": 8.226,
@@ -140,9 +113,7 @@ This produces `results_local.json` with the divergence score, entropy, and lexic
 }
 ```
 
----
-
-### Step 2 — Tone analysis (Google Colab)
+### Step 3 — Tone analysis (Google Colab)
 
 1. Open [colab.research.google.com](https://colab.research.google.com) and create a new notebook
 2. Go to **Runtime → Change runtime type → T4 GPU → Save**
@@ -158,7 +129,7 @@ This produces `results_local.json` with the divergence score, entropy, and lexic
 
 | File | Description |
 |---|---|
-| `results_local.json` | Local metrics — divergence score, entropy, lexical density, article text |
+| `results_local.json` | Local metrics — divergence score, entropy, lexical density, article metadata and text |
 | `final_results.json` | Complete results including tone analysis from kona2 |
 
 ---
@@ -166,14 +137,11 @@ This produces `results_local.json` with the divergence score, entropy, and lexic
 ## Project Structure
 
 ```
-narrative-divergence/
-│
-├── local_analysis.py          # Local pipeline: OCR + embeddings + metrics
+Modeling/
+├── local_analysis.py          # Local pipeline: embeddings + metrics
 ├── colab_tone_analysis.ipynb  # Colab notebook: kona2 tone analysis
 ├── results_local.json         # Generated after running local_analysis.py
 ├── final_results.json         # Generated after running Colab notebook
-├── GEO.pdf                    # Your Georgian article (not tracked by git)
-├── English.pdf                # Your English article (not tracked by git)
 └── README.md
 ```
 
@@ -190,7 +158,6 @@ narrative-divergence/
 
 ## Known Issues
 
-- **Low char count per page** — if OCR extracts fewer than 200 chars per page, the scan quality may be too low. Try a higher-resolution scan.
 - **Tone parse error** — occasionally kona2 returns malformed JSON. Re-run Cell 4 in Colab if this happens.
 - **Symlink warning on Windows** — a harmless Hugging Face cache warning. Does not affect results.
 - **`embeddings.position_ids UNEXPECTED`** — a harmless model loading message from sentence-transformers. Can be ignored.
@@ -206,4 +173,3 @@ This tool is a **Proof of Concept** for detecting narrative divergence between G
 - **Shannon entropy** — normalized surprisal as a measure of vocabulary novelty vs. predictability
 
 The goal is to empirically demonstrate the existence of narrative gaps between geographic media regions, as a foundation for large-scale cross-cultural linguistic research.
-
